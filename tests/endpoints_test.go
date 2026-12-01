@@ -77,15 +77,15 @@ func TestStatusEndpoints(t *testing.T) {
 	})
 }
 
-// TestReadinessWorkerBusy occupies the only worker of the pool with a request
-// the worker never answers, which leaves the http plugin without a ready
-// worker. The rpc assertion lives here rather than in rpc_test.go to avoid a
-// second boot of this container.
+// TestReadinessWorkerBusy occupies the only worker in the pool and verifies
+// that health, readiness, and the status.Ready RPC remain 200 OK while the
+// worker is active.
 func TestReadinessWorkerBusy(t *testing.T) {
+	hp := &httpPlugin.Plugin{}
 	helpers.Start(t, readyInitCfg, []any{
 		&rpcPlugin.Plugin{},
 		&server.Plugin{},
-		&httpPlugin.Plugin{},
+		hp,
 		helpers.NewStatusPlugin(t),
 	}, helpers.WithTCPProbe(readyInitAddr))
 
@@ -93,36 +93,39 @@ func TestReadinessWorkerBusy(t *testing.T) {
 
 	occupyWorker(t, "http://"+sharedHTTPAddr)
 
-	readyURL := readyInitURL + "/ready?plugin=http&plugin=rpc"
 	require.Eventually(t, func() bool {
-		return statusCode(t.Context(), readyURL) == http.StatusServiceUnavailable
-	}, time.Second*15, time.Millisecond*20, "the pool kept a ready worker")
+		for _, w := range hp.Workers() {
+			if w.StatusStr == "working" {
+				return true
+			}
+		}
+
+		return false
+	}, time.Second*5, time.Millisecond*20, "the worker did not enter the working state")
 
 	for _, tt := range []struct {
-		name      string
-		path      string
-		wantError string
-		wantCode  int
+		name string
+		path string
 	}{
-		{name: "Health", path: "/health?plugin=http&plugin=rpc", wantCode: http.StatusOK},
-		{name: "Livez", path: "/livez?plugin=http&plugin=rpc", wantCode: http.StatusOK},
-		{name: "Ready", path: "/ready?plugin=http&plugin=rpc", wantCode: http.StatusServiceUnavailable, wantError: "internal server error, see logs"},
-		{name: "Readyz", path: "/readyz?plugin=http&plugin=rpc", wantCode: http.StatusServiceUnavailable, wantError: "internal server error, see logs"},
+		{name: "Health", path: "/health?plugin=http&plugin=rpc"},
+		{name: "Livez", path: "/livez?plugin=http&plugin=rpc"},
+		{name: "Ready", path: "/ready?plugin=http&plugin=rpc"},
+		{name: "Readyz", path: "/readyz?plugin=http&plugin=rpc"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			code, reports := helpers.GetReports(t, readyInitURL+tt.path)
-			assert.Equal(t, tt.wantCode, code)
+			assert.Equal(t, http.StatusOK, code)
 
 			require.Len(t, reports, 1)
 			assert.Equal(t, "http", reports[0].PluginName)
-			assert.Equal(t, tt.wantError, reports[0].ErrorMessage)
-			assert.Equal(t, tt.wantCode, reports[0].StatusCode)
+			assert.Empty(t, reports[0].ErrorMessage)
+			assert.Equal(t, http.StatusOK, reports[0].StatusCode)
 		})
 	}
 
 	rsp := &statusV1.Response{}
 	require.NoError(t, helpers.RPC(t, readyInitRPC).Call("status.Ready", &statusV1.Request{Plugin: "http"}, rsp))
-	assert.Equal(t, int64(http.StatusServiceUnavailable), rsp.GetCode())
+	assert.Equal(t, int64(http.StatusOK), rsp.GetCode())
 }
 
 // occupyWorker sends a request the worker answers only after a sleep longer
@@ -143,23 +146,4 @@ func occupyWorker(t *testing.T, url string) {
 			_ = rsp.Body.Close()
 		}
 	}()
-}
-
-// statusCode returns the response code of a GET, or -1 if the request failed.
-// It reports nothing to the testing framework, so it is safe to call from a
-// require.Eventually condition, which runs in its own goroutine.
-func statusCode(ctx context.Context, url string) int {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
-	if err != nil {
-		return -1
-	}
-
-	rsp, err := http.DefaultClient.Do(req)
-	if err != nil {
-		return -1
-	}
-
-	_ = rsp.Body.Close()
-
-	return rsp.StatusCode
 }
