@@ -1,11 +1,11 @@
 # Changelog
 
-## [6.1.0](https://github.com/roadrunner-server/status/compare/v6.0.1...v6.1.0) (2026-12-06)
+## 6.1.0 (2026-12-06)
 
+### 🎯 Core
 
-### Features
-
-* support multiple listen addresses in status plugin ([#174](https://github.com/roadrunner-server/status/issues/174)) ([5c39627](https://github.com/roadrunner-server/status/commit/5c396278411126d1177ff8de0bfd124825016a78))
+- ✨ **Multi-address binding**: Accept either a single listen address string or a list of addresses in `status.address` and serve health, readiness, and jobs handlers concurrently across all listeners. See [PR #174](https://github.com/roadrunner-server/status/pull/174) and [roadrunner#2448](https://github.com/roadrunner-server/roadrunner/issues/2448).
+- 📦 **Dependencies**: Require `github.com/roadrunner-server/tcplisten` `v1.7.0`.
 
 ## 6.0.1 (2026-12-01)
 
