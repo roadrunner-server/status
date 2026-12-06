@@ -1,5 +1,12 @@
 # Changelog
 
+## [6.1.0](https://github.com/roadrunner-server/status/compare/v6.0.1...v6.1.0) (2026-12-06)
+
+
+### Features
+
+* support multiple listen addresses in status plugin ([#174](https://github.com/roadrunner-server/status/issues/174)) ([5c39627](https://github.com/roadrunner-server/status/commit/5c396278411126d1177ff8de0bfd124825016a78))
+
 ## 6.0.1 (2026-12-01)
 
 ### 🎯 Core
