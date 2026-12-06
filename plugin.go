@@ -5,6 +5,7 @@ import (
 	stderr "errors"
 	"fmt"
 	"log/slog"
+	"net"
 	"net/http"
 	"sync"
 	"sync/atomic"
@@ -14,6 +15,7 @@ import (
 	"github.com/roadrunner-server/api-plugins/v6/status"
 	"github.com/roadrunner-server/endure/v2/dep"
 	"github.com/roadrunner-server/errors"
+	"github.com/roadrunner-server/tcplisten"
 )
 
 // errPluginNotFound is returned (wrapped) by status/ready when the requested plugin is not registered.
@@ -64,6 +66,7 @@ type Plugin struct {
 	// true once Stop is called; checked by all HTTP handlers
 	shutdownInitiated atomic.Bool
 	server            *http.Server
+	listeners         []net.Listener
 	log               *slog.Logger
 	cfg               *Config
 }
@@ -80,6 +83,9 @@ func (c *Plugin) Init(cfg Configurer, log Logger) error {
 
 	// init defaults for the status plugin
 	c.cfg.InitDefaults()
+	if err = c.cfg.Valid(); err != nil {
+		return errors.E(op, err)
+	}
 
 	c.readyRegistry = make(map[string]Readiness)
 	c.statusRegistry = make(map[string]Checker)
@@ -102,9 +108,16 @@ func (c *Plugin) Serve() chan error {
 	mux.Handle("/readyz", readyHandler)
 	mux.Handle("/jobs", NewJobsHandler(c.statusJobsRegistry, &c.shutdownInitiated, c.log, c.cfg.UnavailableStatusCode))
 
+	listeners, err := tcplisten.CreateListeners(c.cfg.Address.Slice())
+	if err != nil {
+		errCh <- err
+		return errCh
+	}
+
 	c.mu.Lock()
+	c.listeners = listeners
 	c.server = &http.Server{
-		Addr:                         c.cfg.Address,
+		Addr:                         c.cfg.Address.First(),
 		Handler:                      mux,
 		DisableGeneralOptionsHandler: false,
 		ReadTimeout:                  time.Duration(c.cfg.CheckTimeout) * time.Second,
@@ -112,16 +125,30 @@ func (c *Plugin) Serve() chan error {
 		WriteTimeout:                 time.Minute,
 		IdleTimeout:                  time.Minute,
 	}
+	srv := c.server
 	c.mu.Unlock()
 
 	go func() {
-		err := c.server.ListenAndServe()
-		if err != nil {
-			if stderr.Is(err, http.ErrServerClosed) {
-				return
-			}
-
-			errCh <- err
+		var (
+			wg       sync.WaitGroup
+			errMu    sync.Mutex
+			firstErr error
+		)
+		for _, ln := range listeners {
+			wg.Go(func() {
+				if errS := srv.Serve(ln); errS != nil && !stderr.Is(errS, http.ErrServerClosed) {
+					errMu.Lock()
+					if firstErr == nil {
+						firstErr = errS
+					}
+					errMu.Unlock()
+					_ = srv.Close()
+				}
+			})
+		}
+		wg.Wait()
+		if firstErr != nil {
+			errCh <- firstErr
 		}
 	}()
 
@@ -189,6 +216,10 @@ func (c *Plugin) StopHTTPServer() {
 	if c.server != nil {
 		_ = c.server.Close()
 	}
+	for _, ln := range c.listeners {
+		_ = ln.Close()
+	}
+	c.listeners = nil
 }
 
 // Name of the service.

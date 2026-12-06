@@ -4,7 +4,9 @@ import (
 	"net/http"
 	"testing"
 
+	"github.com/roadrunner-server/tcplisten"
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 func TestConfigInitDefaults(t *testing.T) {
@@ -41,4 +43,10 @@ func TestConfigInitDefaults(t *testing.T) {
 			assert.Equal(t, tt.wantTimeoutS, cfg.CheckTimeout)
 		})
 	}
+}
+
+func TestConfigValid(t *testing.T) {
+	require.ErrorContains(t, (&Config{}).Valid(), "at least one listen address is required")
+	require.ErrorContains(t, (&Config{Address: tcplisten.NewAddresses("127.0.0.1:2114", "tcp://127.0.0.1:2114")}).Valid(), "duplicate listen address")
+	require.NoError(t, (&Config{Address: tcplisten.NewAddresses("127.0.0.1:2114", "[::1]:2114")}).Valid())
 }

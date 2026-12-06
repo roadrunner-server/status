@@ -9,6 +9,7 @@ require (
 	github.com/roadrunner-server/api-plugins/v6 v6.0.0
 	github.com/roadrunner-server/endure/v2 v2.7.2
 	github.com/roadrunner-server/errors v1.6.0
+	github.com/roadrunner-server/tcplisten v1.7.0
 	github.com/stretchr/testify v1.12.1
 )
 
