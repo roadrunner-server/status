@@ -117,7 +117,6 @@ func (c *Plugin) Serve() chan error {
 	c.mu.Lock()
 	c.listeners = listeners
 	c.server = &http.Server{
-		Addr:                         c.cfg.Address.First(),
 		Handler:                      mux,
 		DisableGeneralOptionsHandler: false,
 		ReadTimeout:                  time.Duration(c.cfg.CheckTimeout) * time.Second,

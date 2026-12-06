@@ -152,3 +152,39 @@ func TestPluginServeMultipleAddresses(t *testing.T) {
 	p.StopHTTPServer()
 	assert.Empty(t, errCh)
 }
+
+func TestInitInvalidDuplicateAddress(t *testing.T) {
+	p := &Plugin{}
+	err := p.Init(&initConfigurer{
+		has: true,
+		cfg: &Config{Address: tcplisten.NewAddresses("127.0.0.1:2114", "127.0.0.1:2114")},
+	}, initLogger{})
+	require.Error(t, err)
+}
+
+func TestPluginServeListenerErrorClosesServer(t *testing.T) {
+	p := &Plugin{}
+	require.NoError(t, p.Init(&initConfigurer{
+		has: true,
+		cfg: &Config{Address: tcplisten.NewAddresses("127.0.0.1:0", "127.0.0.1:0")},
+	}, initLogger{}))
+
+	errCh := p.Serve()
+	t.Cleanup(p.StopHTTPServer)
+
+	p.mu.Lock()
+	require.Len(t, p.listeners, 2)
+	first := p.listeners[0]
+	p.mu.Unlock()
+
+	require.NoError(t, first.Close())
+
+	select {
+	case serveErr := <-errCh:
+		require.Error(t, serveErr)
+	case <-time.After(5 * time.Second):
+		t.Fatal("expected listener error from Serve")
+	}
+
+	p.StopHTTPServer()
+}
