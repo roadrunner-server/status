@@ -78,8 +78,8 @@ func TestStatusEndpoints(t *testing.T) {
 }
 
 // TestReadinessWorkerBusy occupies the only worker in the pool and verifies
-// that health, readiness, and the status.Ready RPC remain 200 OK while the
-// worker is active.
+// that health returns 200 OK, and readiness and the status.Ready RPC return
+// 503 Service Unavailable.
 func TestReadinessWorkerBusy(t *testing.T) {
 	hp := &httpPlugin.Plugin{}
 	helpers.Start(t, readyInitCfg, []any{
@@ -104,28 +104,30 @@ func TestReadinessWorkerBusy(t *testing.T) {
 	}, time.Second*5, time.Millisecond*20, "the worker did not enter the working state")
 
 	for _, tt := range []struct {
-		name string
-		path string
+		name      string
+		path      string
+		wantError string
+		wantCode  int
 	}{
-		{name: "Health", path: "/health?plugin=http&plugin=rpc"},
-		{name: "Livez", path: "/livez?plugin=http&plugin=rpc"},
-		{name: "Ready", path: "/ready?plugin=http&plugin=rpc"},
-		{name: "Readyz", path: "/readyz?plugin=http&plugin=rpc"},
+		{name: "Health", path: "/health?plugin=http&plugin=rpc", wantCode: http.StatusOK},
+		{name: "Livez", path: "/livez?plugin=http&plugin=rpc", wantCode: http.StatusOK},
+		{name: "Ready", path: "/ready?plugin=http&plugin=rpc", wantCode: http.StatusServiceUnavailable, wantError: "internal server error, see logs"},
+		{name: "Readyz", path: "/readyz?plugin=http&plugin=rpc", wantCode: http.StatusServiceUnavailable, wantError: "internal server error, see logs"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			code, reports := helpers.GetReports(t, readyInitURL+tt.path)
-			assert.Equal(t, http.StatusOK, code)
+			assert.Equal(t, tt.wantCode, code)
 
 			require.Len(t, reports, 1)
 			assert.Equal(t, "http", reports[0].PluginName)
-			assert.Empty(t, reports[0].ErrorMessage)
-			assert.Equal(t, http.StatusOK, reports[0].StatusCode)
+			assert.Equal(t, tt.wantError, reports[0].ErrorMessage)
+			assert.Equal(t, tt.wantCode, reports[0].StatusCode)
 		})
 	}
 
 	rsp := &statusV1.Response{}
 	require.NoError(t, helpers.RPC(t, readyInitRPC).Call("status.Ready", &statusV1.Request{Plugin: "http"}, rsp))
-	assert.Equal(t, int64(http.StatusOK), rsp.GetCode())
+	assert.Equal(t, int64(http.StatusServiceUnavailable), rsp.GetCode())
 }
 
 // occupyWorker sends a request the worker answers only after a sleep longer
